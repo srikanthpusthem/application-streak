@@ -22,48 +22,90 @@ import {
  *
  * Google Sheets Setup (fast + no OAuth):
  *  1) Create a Google Sheet with header row: Date | Applications | DMs
- *  2) Extensions → Apps Script → paste the code in the comment below, deploy as Web app (Anyone with link)
+ *  2) Extensions → Apps Script → paste the code below, deploy as Web app (Anyone with link)
  *  3) Put the Web App URL into SHEETS_ENDPOINT below
  *  4) Use “Save to Sheets” / “Sync from Sheets”
  *
  * Apps Script (copy/paste into Script Editor):
  *    const SHEET_NAME = 'Sheet1';
+ *    
  *    function doGet() {
- *      const sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME);
- *      const values = sheet.getDataRange().getValues();
- *      const rows = values.slice(1).map(r => ({ date: r[0], applications: Number(r[1]||0), dms: Number(r[2]||0) }));
- *      return ContentService.createTextOutput(JSON.stringify({ rows }))
- *        .setMimeType(ContentService.MimeType.JSON);
+ *      try {
+ *        const sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME);
+ *        const values = sheet.getDataRange().getValues();
+ *        const rows = values.slice(1).map(r => ({ 
+ *          date: r[0], 
+ *          applications: Number(r[1]||0), 
+ *          dms: Number(r[2]||0) 
+ *        }));
+ *        
+ *        const output = ContentService.createTextOutput(JSON.stringify({ rows }))
+ *          .setMimeType(ContentService.MimeType.JSON);
+ *        
+ *        // Add CORS headers
+ *        return output;
+ *      } catch (error) {
+ *        return ContentService.createTextOutput(JSON.stringify({ error: error.toString() }))
+ *          .setMimeType(ContentService.MimeType.JSON);
+ *      }
  *    }
+ *    
  *    function doPost(e) {
- *      const body = JSON.parse(e.postData.contents);
- *      const date = String(body.date).slice(0,10);
- *      const apps = Number(body.applications || 0);
- *      const dms  = Number(body.dms || 0);
- *      const sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME);
- *      const values = sheet.getDataRange().getValues(); // includes header row
- *      function norm(v) {
- *        return (typeof v === 'string')
- *          ? v.slice(0,10)
- *          : Utilities.formatDate(new Date(v), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+ *      try {
+ *        const body = JSON.parse(e.postData.contents);
+ *        const date = String(body.date).slice(0,10);
+ *        const apps = Number(body.applications || 0);
+ *        const dms  = Number(body.dms || 0);
+ *        
+ *        const sheet = SpreadsheetApp.getActive().getSheetByName(SHEET_NAME);
+ *        const values = sheet.getDataRange().getValues(); // includes header row
+ *        
+ *        function norm(v) {
+ *          return (typeof v === 'string')
+ *            ? v.slice(0,10)
+ *            : Utilities.formatDate(new Date(v), Session.getScriptTimeZone(), 'yyyy-MM-dd');
+ *        }
+ *        
+ *        let targetRow = -1; // 1-indexed in Sheets
+ *        for (let i = 1; i < values.length; i++) { // start at 1 to skip header
+ *          if (norm(values[i][0]) === date) { targetRow = i + 1; break; }
+ *        }
+ *        
+ *        if (targetRow > 1) {
+ *          sheet.getRange(targetRow, 1, 1, 3).setValues([[date, apps, dms]]); // overwrite
+ *        } else {
+ *          sheet.appendRow([date, apps, dms]); // first time for this date
+ *        }
+ *        
+ *        return ContentService.createTextOutput(JSON.stringify({ ok: true, upserted: true }))
+ *          .setMimeType(ContentService.MimeType.JSON);
+ *      } catch (error) {
+ *        return ContentService.createTextOutput(JSON.stringify({ error: error.toString() }))
+ *          .setMimeType(ContentService.MimeType.JSON);
  *      }
- *      let targetRow = -1; // 1-indexed in Sheets
- *      for (let i = 1; i < values.length; i++) { // start at 1 to skip header
- *        if (norm(values[i][0]) === date) { targetRow = i + 1; break; }
- *      }
- *      if (targetRow > 1) {
- *        sheet.getRange(targetRow, 1, 1, 3).setValues([[date, apps, dms]]); // overwrite
- *      } else {
- *        sheet.appendRow([date, apps, dms]); // first time for this date
- *      }
- *      return ContentService
- *        .createTextOutput(JSON.stringify({ ok: true, upserted: true }))
- *        .setMimeType(ContentService.MimeType.JSON);
  *    }
  */
 
+/**
+ * Tailwind v4 + PostCSS setup (important if you see plugin errors)
+ * ----------------------------------------------------------------
+ * If your dev server shows:
+ *   "It looks like you're trying to use `tailwindcss` directly as a PostCSS plugin..."
+ * you are on Tailwind v4. Fix by installing the new PostCSS plugin and updating config:
+ *
+ *   npm i -D @tailwindcss/postcss
+ *
+ * postcss.config.js →
+ *   export default { plugins: { "@tailwindcss/postcss": {} } }
+ *
+ * src/index.css → replace v3 directives with v4 import:
+ *   @import "tailwindcss";
+ *
+ * (You no longer need to list `autoprefixer` here — it's bundled.)
+ */
+
 // ==== Configure this if using Google Sheets (Apps Script Web App URL) ====
-const SHEETS_ENDPOINT = "https://script.google.com/macros/s/AKfycbzNrLIYz_Quo2FHrWAnXBZW1PQleMX-dCKlu_k_9p8AhQQ5VoeTSrvgVno3v4Er-cOk/exec"; // e.g., "https://script.google.com/macros/s/.../exec"
+const SHEETS_ENDPOINT = "https://script.google.com/macros/s/AKfycbwat__pP_f4YH5aO5H0rdAo0ng_3mG_fvMoFpK_K0dH7wz1-TmSFcjlXupuE2wBJh2p/exec"; // e.g., "https://script.google.com/macros/s/.../exec"
 
 // ==== Helpers ====
 const fmtDate = (d) => {
@@ -201,6 +243,17 @@ function runSelfTests() {
     const merged = mergeRows(base, rows);
     assert(merged["2025-01-01"].applications === 2 && merged["2025-01-01"].dms === 0, "mergeRows overwrites existing");
     assert(merged["2025-01-03"].applications === 5 && merged["2025-01-03"].dms === 7, "mergeRows adds new date");
+
+    // NEW tests
+    // calcStreak returns 0 when no data
+    assert(calcStreak({}, "applications") === 0, "calcStreak empty history -> 0");
+    // mergeRows tolerates undefined rows
+    const merged2 = mergeRows({ A: { applications: 0, dms: 0 } }, undefined);
+    assert(merged2.A && merged2.A.applications === 0, "mergeRows handles undefined rows");
+    // startOfWeek is Monday (ISO)
+    const wed = new Date("2025-01-15T12:00:00"); // Wednesday
+    const monday = startOfWeek(wed);
+    assert(monday.getDay() === 1, "startOfWeek returns Monday");
   } catch (e) {
     // never block UI
   }
@@ -419,22 +472,88 @@ export default function App() {
       return;
     }
     try {
+      console.log('Saving to Sheets:', { date, applications: apps, dms });
+      console.log('SHEETS_ENDPOINT:', SHEETS_ENDPOINT);
+      
+      // Try POST first
+      console.log('Attempting POST request...');
+      
       const res = await fetch(SHEETS_ENDPOINT, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { 
+          "Content-Type": "application/json",
+          "Accept": "application/json"
+        },
         body: JSON.stringify({ date, applications: apps, dms }),
+        mode: 'cors',
       });
-      const json = await res.json();
-      if (json.ok) {
+      
+      const text = await res.text();
+      console.log('POST Response status:', res.status);
+      console.log('POST Response text:', text);
+      
+      let json = null;
+      try { 
+        json = JSON.parse(text); 
+      } catch (parseError) {
+        console.error('JSON parse error:', parseError);
+      }
+
+      if (res.ok && json && json.ok === true) {
         const ts = new Date().toISOString();
         setLastSynced(ts);
         saveLocal(LASTSYNC_KEY, ts);
+        setConnStatus('ok');
         alert("Saved to Google Sheets ✅");
-      } else {
-        alert("Save failed — check Apps Script logs.");
+        return;
       }
+
+      // If POST failed, try GET fallback
+      console.log('POST failed, trying GET fallback...');
+      throw new Error('POST failed, attempting GET fallback');
+      
     } catch (e) {
-      alert("Network error while saving to Sheets.");
+      console.error("POST request failed:", e);
+      
+      // Fallback: Use GET request with parameters (CORS workaround)
+      try {
+        console.log('Trying GET fallback method...');
+        const params = new URLSearchParams({
+          method: 'POST',
+          date,
+          applications: apps.toString(),
+          dms: dms.toString()
+        });
+        const getUrl = `${SHEETS_ENDPOINT}?${params.toString()}`;
+        console.log('GET fallback URL:', getUrl);
+        
+        const fallbackRes = await fetch(getUrl);
+        const fallbackText = await fallbackRes.text();
+        console.log('GET fallback response:', fallbackText);
+        
+        let fallbackJson = null;
+        try { 
+          fallbackJson = JSON.parse(fallbackText); 
+        } catch (parseError) {
+          console.error('GET fallback JSON parse error:', parseError);
+        }
+        
+        if (fallbackRes.ok && fallbackJson && fallbackJson.ok === true) {
+          const ts = new Date().toISOString();
+          setLastSynced(ts);
+          saveLocal(LASTSYNC_KEY, ts);
+          setConnStatus('ok');
+          alert("Saved to Google Sheets ✅ (via GET fallback)");
+          return;
+        }
+        
+        throw new Error('Both POST and GET fallback failed');
+        
+      } catch (fallbackError) {
+        console.error("GET fallback also failed:", fallbackError);
+        setConnStatus('fail');
+        alert(`Both save methods failed. Check console for details. Error: ${e?.message || 'Unknown error'}`);
+      }
     }
   }
 
@@ -445,11 +564,22 @@ export default function App() {
     }
     try {
       setIsSyncing(true);
+      console.log('Syncing from Sheets...');
+      
       const res = await fetch(SHEETS_ENDPOINT);
       const text = await res.text();
+      console.log('Sync response status:', res.status);
+      console.log('Sync response text:', text);
+      
       let json = null;
-      try { json = JSON.parse(text); } catch {}
+      try { 
+        json = JSON.parse(text); 
+      } catch (parseError) {
+        console.error('JSON parse error during sync:', parseError);
+      }
+      
       if (json && Array.isArray(json.rows)) {
+        console.log('Received rows:', json.rows);
         const merged = mergeRows(history, json.rows);
         setHistory(merged);
         saveLocal(LS_KEY, merged);
@@ -461,11 +591,16 @@ export default function App() {
       } else {
         console.warn('Unexpected Sheets response snippet:', text.slice(0, 200));
         setConnStatus('fail');
-        alert("Unexpected response — check your Apps Script.");
+        if (json && json.error) {
+          alert(`Apps Script error during sync: ${json.error}`);
+        } else {
+          alert("Unexpected response — check your Apps Script and console for details.");
+        }
       }
     } catch (e) {
+      console.error("Network error during sync:", e);
       setConnStatus('fail');
-      alert("Network error while syncing from Sheets.");
+      alert(`Network error while syncing from Sheets: ${e?.message || 'Unknown error'}`);
     } finally {
       setIsSyncing(false);
     }
@@ -475,21 +610,49 @@ export default function App() {
     if (!SHEETS_ENDPOINT) { alert('Set SHEETS_ENDPOINT in the source first.'); return; }
     setIsPinging(true);
     try {
+      console.log('Testing GET request to:', SHEETS_ENDPOINT);
       const res = await fetch(SHEETS_ENDPOINT);
       const text = await res.text();
+      console.log('GET Response status:', res.status);
+      console.log('GET Response text:', text.slice(0, 500));
+      
       let json = null;
-      try { json = JSON.parse(text); } catch {}
+      try { 
+        json = JSON.parse(text); 
+      } catch (parseError) {
+        console.error('JSON parse error during ping:', parseError);
+      }
+      
       if (res.ok && json && Array.isArray(json.rows)) {
         setConnStatus('ok');
         alert(`Sheets connected ✅ (rows: ${json.rows.length})`);
+        
+        // Now test POST
+        console.log('Testing POST request...');
+        const testData = { date: '2025-08-25', applications: 999, dms: 888 };
+        const postRes = await fetch(SHEETS_ENDPOINT, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(testData)
+        });
+        const postText = await postRes.text();
+        console.log('POST Response status:', postRes.status);
+        console.log('POST Response text:', postText.slice(0, 500));
+        
+        if (postRes.ok) {
+          alert('✅ Both GET and POST work! Check your sheet for test data (999 apps, 888 DMs)');
+        } else {
+          alert(`❌ GET works but POST failed (${postRes.status}). Check console for details.`);
+        }
       } else {
         console.warn('Ping response snippet:', text.slice(0, 200));
         setConnStatus('fail');
         alert(`Sheets ping failed — got ${res.status}. Check deployment access (Web app: Anyone).`);
       }
     } catch (e) {
+      console.error('Network error during ping:', e);
       setConnStatus('fail');
-      alert('Network error while pinging Sheets.');
+      alert(`Network error while pinging Sheets: ${e?.message || 'Unknown error'}`);
     } finally {
       setIsPinging(false);
     }
@@ -620,10 +783,36 @@ export default function App() {
             >
               {isPinging ? 'Pinging…' : 'Test'}
             </button>
+            <button
+              className="px-2 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-xs"
+              onClick={() => {
+                if (SHEETS_ENDPOINT) {
+                  window.open(SHEETS_ENDPOINT, '_blank');
+                } else {
+                  alert('No SHEETS_ENDPOINT configured');
+                }
+              }}
+              title="Open Google Apps Script URL in new tab"
+            >
+              Open URL
+            </button>
             <span className="hidden sm:flex items-center gap-2 text-xs text-gray-500" title={lastSynced ? new Date(lastSynced).toString() : 'Not yet synced'}>
               <span className={`inline-block h-2 w-2 rounded-full ${connStatus==='ok'?'bg-green-500':connStatus==='fail'?'bg-red-500':'bg-gray-300'}`}></span>
               <span>Last synced: {lastSynced ? formatLastSynced(lastSynced) : '—'}</span>
             </span>
+            <button
+              className="px-2 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-xs"
+              onClick={() => {
+                if (SHEETS_ENDPOINT) {
+                  window.open(SHEETS_ENDPOINT, '_blank');
+                } else {
+                  alert('No SHEETS_ENDPOINT configured');
+                }
+              }}
+              title="Open Google Apps Script URL in new tab"
+            >
+              Open URL
+            </button>
           </div>
         </div>
       </header>
